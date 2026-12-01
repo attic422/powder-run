@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Powder Run — a snowy mountain sledder</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #ffc98d;
+    font-family: "Trebuchet MS", Verdana, sans-serif; }
+  #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  /* ---- HUD: score at the TOP, lives in a CORNER, wave visible ---- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #score-box { position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    text-align: center; color: #fff; text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
+  #score-label { font-size: 15px; font-weight: bold; letter-spacing: 4px; }
+  #score { font-size: 44px; font-weight: bold; line-height: 1; }
+  #distance { font-size: 15px; font-weight: bold; margin-top: 2px; }
+  #lives-box { position: absolute; top: 12px; left: 14px; color: #fff;
+    text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
+  #lives-label { font-size: 13px; font-weight: bold; letter-spacing: 2px; }
+  #lives { font-size: 30px; line-height: 1; color: #ff5d73; letter-spacing: 2px; }
+  #wave-box { position: absolute; top: 12px; right: 14px; text-align: right; color: #fff;
+    text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
+  #wave { font-size: 26px; font-weight: bold; }
+  #wave-sub { font-size: 13px; font-weight: bold; }
+  #free-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-size: 14px; font-weight: bold; letter-spacing: 1px;
+    text-shadow: 0 2px 6px rgba(60, 20, 0, .55); white-space: nowrap; }
+
+  /* ---- Toasts and death reason ---- */
+  #toast { position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
+    background: rgba(30, 20, 60, .72); color: #ffe66d; font-size: 20px; font-weight: bold;
+    padding: 8px 18px; border-radius: 20px; z-index: 6; pointer-events: none; white-space: nowrap; }
+  #death-reason { position: fixed; top: 38%; left: 50%; transform: translateX(-50%);
+    color: #fff; font-size: 34px; font-weight: bold; z-index: 6; pointer-events: none;
+    text-shadow: 0 3px 10px rgba(120, 0, 0, .8); white-space: nowrap; }
+
+  /* ---- Overlays ---- */
+  .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; color: #fff;
+    background: rgba(40, 16, 60, .45); cursor: pointer; padding: 20px; }
+  .overlay.hidden, #toast.hidden, #death-reason.hidden { display: none; }
+  .game-title { font-size: 72px; font-weight: bold; letter-spacing: 6px; line-height: 1;
+    text-shadow: 0 4px 0 #b3122f, 0 8px 24px rgba(0, 0, 0, .5); }
+  .game-sub { font-size: 20px; margin-top: 10px; text-shadow: 0 2px 8px rgba(0, 0, 0, .6); }
+  .click-start { font-size: 26px; font-weight: bold; margin-top: 28px; color: #ffe66d;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, .7); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+  .controls { font-size: 16px; line-height: 1.7; margin-top: 22px;
+    background: rgba(0, 0, 0, .35); padding: 12px 22px; border-radius: 12px; }
+  .big-btn { margin-top: 24px; font-size: 22px; font-weight: bold; color: #7a1f00;
+    background: #ffe66d; border: none; border-radius: 12px; padding: 12px 34px; cursor: pointer;
+    box-shadow: 0 4px 0 #c9a227; }
+  .big-btn:active { transform: translateY(3px); box-shadow: none; }
+  #final-score { font-size: 64px; font-weight: bold; color: #ffe66d; line-height: 1.1;
+    text-shadow: 0 3px 12px rgba(0, 0, 0, .6); }
+  .final-line { font-size: 20px; margin-top: 8px; }
+  .gameover-title { font-size: 56px; font-weight: bold; letter-spacing: 4px;
+    text-shadow: 0 4px 0 #5b1030, 0 8px 24px rgba(0, 0, 0, .5); }
+  #boot-error { position: fixed; bottom: 8px; left: 8px; z-index: 50; color: #fff;
+    background: #a00; padding: 6px 10px; border-radius: 6px; font-size: 14px; }
+  #boot-error.hidden { display: none; }
+</style>
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div id="hud">
+  <div id="lives-box">
+    <div id="lives-label">LIVES</div>
+    <div id="lives">♥♥♥</div>
+  </div>
+  <div id="score-box">
+    <div id="score-label">SCORE</div>
+    <div id="score">0</div>
+    <div id="distance">0 m</div>
+  </div>
+  <div id="wave-box">
+    <div id="wave">WAVE 1</div>
+    <div id="wave-sub">every 500 m</div>
+  </div>
+  <div id="free-hint">FREE TO SLIDE ANYWHERE — NO LANES!</div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<div id="death-reason" class="hidden"></div>
+
+<div id="title-overlay" class="overlay">
+  <div class="game-title">POWDER RUN</div>
+  <div class="game-sub">A snowy mountain sledder at golden hour</div>
+  <div class="click-start">CLICK TO START</div>
+  <div class="controls">
+    ← → or A / D — steer anywhere, no lanes &nbsp;•&nbsp; SPACE or click — jump<br>
+    Dodge pines, boulders, logs &amp; snowmen &nbsp;•&nbsp; Hit ramps, jump gaps<br>
+    Golden pinecones +10 &nbsp;•&nbsp; Star crystals +50 &nbsp;•&nbsp; Near miss +5<br>
+    P or Esc — pause &nbsp;•&nbsp; R — instant restart &nbsp;•&nbsp; M — mute
+  </div>
+  <button id="start-btn" class="big-btn">START RUN</button>
+</div>
+
+<div id="pause-overlay" class="overlay hidden">
+  <div class="gameover-title">PAUSED</div>
+  <div class="game-sub">Press P or click to keep sliding</div>
+</div>
+
+<div id="gameover-overlay" class="overlay hidden">
+  <div class="gameover-title">GAME OVER</div>
+  <div class="final-line">FINAL SCORE</div>
+  <div id="final-score">0</div>
+  <div class="final-line">Distance: <span id="final-distance">0 m</span> &nbsp;•&nbsp; Reached WAVE <span id="final-wave">1</span></div>
+  <div class="click-start">CLICK OR PRESS R TO RIDE AGAIN</div>
+  <button id="restart-btn" class="big-btn">RIDE AGAIN</button>
+</div>
+
+<div id="boot-error" class="hidden"></div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
