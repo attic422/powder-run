@@ -7,32 +7,63 @@
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #ffc98d;
-    font-family: "Trebuchet MS", Verdana, sans-serif; }
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
   #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
   /* ---- HUD: score at the TOP, lives in a CORNER, wave visible ---- */
-  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
   #score-box { position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
     text-align: center; color: #fff; text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
-  #score-label { font-size: 15px; font-weight: bold; letter-spacing: 4px; }
-  #score { font-size: 44px; font-weight: bold; line-height: 1; }
-  #distance { font-size: 15px; font-weight: bold; margin-top: 2px; }
+  #score-label { font-size: 16px; font-weight: 800; letter-spacing: 4px; }
+  #score { font-size: 48px; font-weight: 800; line-height: 1; }
+  #distance { font-size: 16px; font-weight: 700; margin-top: 2px; }
+  /* Logo + lives, top-left (matches the concept reference). */
   #lives-box { position: absolute; top: 12px; left: 14px; color: #fff;
     text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
-  #lives-label { font-size: 13px; font-weight: bold; letter-spacing: 2px; }
-  #lives { font-size: 30px; line-height: 1; color: #ff5d73; letter-spacing: 2px; }
+  #logo { display: flex; align-items: center; gap: 8px; }
+  #logo svg { filter: drop-shadow(0 2px 4px rgba(60, 20, 0, .45)); flex: none; }
+  #logo-text { font-size: 30px; font-weight: 900; font-style: italic; letter-spacing: 1px;
+    line-height: 1; color: #fff; text-shadow: 0 2px 0 rgba(120, 30, 0, .35), 0 3px 8px rgba(60, 20, 0, .5); white-space: nowrap; }
+  #lives-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  #lives { display: flex; gap: 4px; line-height: 1; }
+  #lives .heart { width: 26px; height: 26px; filter: drop-shadow(0 2px 3px rgba(60, 20, 0, .5)); transition: opacity .2s; }
+  #lives .heart.lost { opacity: .28; filter: grayscale(1); }
+  #lives-label { font-size: 15px; font-weight: 800; letter-spacing: 2px; }
   #wave-box { position: absolute; top: 12px; right: 14px; text-align: right; color: #fff;
     text-shadow: 0 2px 6px rgba(60, 20, 0, .55); }
-  #wave { font-size: 26px; font-weight: bold; }
-  #wave-sub { font-size: 13px; font-weight: bold; }
+  #wave { font-size: 28px; font-weight: 800; }
+  #wave-sub { font-size: 13px; font-weight: 700; }
+  #wave-bar { width: 150px; height: 8px; margin: 6px 0 0 auto; border-radius: 4px;
+    background: rgba(255, 255, 255, .35); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .35); overflow: hidden; }
+  #wave-fill { height: 100%; width: 0%; border-radius: 4px;
+    background: linear-gradient(90deg, #ffe66d, #ffb347); transition: width .2s linear; }
+  #wave-dots { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  #wave-dots .dot { width: 9px; height: 9px; border-radius: 50%;
+    background: rgba(255, 255, 255, .35); box-shadow: 0 1px 3px rgba(0, 0, 0, .4); }
+  #wave-dots .dot.on { background: #ffe66d; }
+  /* Speedometer, bottom-left (concept reference). */
+  #speedo { position: absolute; left: 18px; bottom: 16px; color: #fff;
+    text-shadow: 0 2px 6px rgba(60, 20, 0, .55); text-align: center; }
+  #speedo svg { display: block; filter: drop-shadow(0 2px 6px rgba(60, 20, 0, .45)); }
+  #speedo-num { font-size: 44px; font-weight: 900; line-height: 1; margin-top: -34px; }
+  #speedo-unit { font-size: 14px; font-weight: 700; letter-spacing: 1px; }
+  /* Combo, bottom-right (concept reference). Shown only while combo >= 2. */
+  #combo { position: absolute; right: 20px; bottom: 22px; color: #ffe66d;
+    font-size: 36px; font-weight: 900; font-style: italic; letter-spacing: 1px;
+    text-shadow: 0 2px 0 rgba(120, 30, 0, .4), 0 4px 12px rgba(0, 0, 0, .5); white-space: nowrap; }
+  #combo.hidden { display: none; }
   #free-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
-    color: #fff; font-size: 14px; font-weight: bold; letter-spacing: 1px;
+    color: #fff; font-size: 15px; font-weight: bold; letter-spacing: 1px;
     text-shadow: 0 2px 6px rgba(60, 20, 0, .55); white-space: nowrap; }
 
   /* ---- Toasts and death reason ---- */
-  #toast { position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
-    background: rgba(30, 20, 60, .72); color: #ffe66d; font-size: 20px; font-weight: bold;
-    padding: 8px 18px; border-radius: 20px; z-index: 6; pointer-events: none; white-space: nowrap; }
+  #toast { position: fixed; top: 108px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(46, 26, 8, .82); color: #ffe66d; font-size: 20px; font-weight: 800;
+    padding: 8px 18px; border-radius: 20px; z-index: 6; pointer-events: none; white-space: nowrap;
+    border: 1px solid rgba(255, 230, 109, .35); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+  #toast .toast-icon { display: inline-flex; width: 22px; height: 22px; flex: none; }
   #death-reason { position: fixed; top: 38%; left: 50%; transform: translateX(-50%);
     color: #fff; font-size: 34px; font-weight: bold; z-index: 6; pointer-events: none;
     text-shadow: 0 3px 10px rgba(120, 0, 0, .8); white-space: nowrap; }
@@ -72,8 +103,14 @@
 
 <div id="hud">
   <div id="lives-box">
-    <div id="lives-label">LIVES</div>
-    <div id="lives">♥♥♥</div>
+    <div id="logo">
+      <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true"><path d="M1 25 L11 7 L16 15 L21 5 L33 25 Z" fill="#fff"/><path d="M11 7 L14 11 L11 13 L8 11 Z M21 5 L24 10 L21 12 L18 9 Z" fill="#ffd9a0"/></svg>
+      <span id="logo-text">POWDER RUN</span>
+    </div>
+    <div id="lives-row">
+      <div id="lives" aria-label="Lives"></div>
+      <div id="lives-label">LIVES</div>
+    </div>
   </div>
   <div id="score-box">
     <div id="score-label">SCORE</div>
@@ -83,17 +120,29 @@
   <div id="wave-box">
     <div id="wave">WAVE 1</div>
     <div id="wave-sub">every 500 m</div>
+    <div id="wave-bar"><div id="wave-fill"></div></div>
+    <div id="wave-dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
   </div>
+  <div id="speedo">
+    <svg width="132" height="78" viewBox="0 0 132 78" aria-hidden="true">
+      <path d="M12 70 A 54 54 0 0 1 120 70" fill="none" stroke="rgba(0,0,0,0.35)" stroke-width="11" stroke-linecap="round"/>
+      <path id="speedo-arc" d="M12 70 A 54 54 0 0 1 120 70" fill="none" stroke="#ffb347" stroke-width="11" stroke-linecap="round" stroke-dasharray="170" stroke-dashoffset="170"/>
+    </svg>
+    <div id="speedo-num">0</div>
+    <div id="speedo-unit">km/h</div>
+  </div>
+  <div id="combo" class="hidden">COMBO x2</div>
   <div id="free-hint">FREE TO SLIDE ANYWHERE — NO LANES!</div>
 </div>
 
-<div id="toast" class="hidden"></div>
+<div id="toast" class="hidden"><span class="toast-icon" id="toast-icon"></span><span id="toast-text"></span></div>
 <div id="death-reason" class="hidden"></div>
 
 <div id="title-overlay" class="overlay">
   <div class="game-title">POWDER RUN</div>
   <div class="game-sub">A snowy mountain sledder at golden hour</div>
-  <div class="click-start">CLICK TO START</div>
+  <div class="final-line">Best score: <span id="best-score-title">0</span></div>
+  <div class="click-start">CLICK OR PRESS ENTER TO START</div>
   <div class="controls">
     ← → or A / D — steer anywhere, no lanes &nbsp;•&nbsp; SPACE or click — jump<br>
     Dodge pines, boulders, logs &amp; snowmen &nbsp;•&nbsp; Hit ramps, jump gaps<br>
@@ -113,6 +162,8 @@
   <div class="final-line">FINAL SCORE</div>
   <div id="final-score">0</div>
   <div class="final-line">Distance: <span id="final-distance">0 m</span> &nbsp;•&nbsp; Reached WAVE <span id="final-wave">1</span></div>
+  <div class="final-line">Best combo: <span id="final-combo">x0</span></div>
+  <div class="final-line">Best score: <span id="best-score-final">0</span></div>
   <div class="click-start">CLICK OR PRESS R TO RIDE AGAIN</div>
   <button id="restart-btn" class="big-btn">RIDE AGAIN</button>
 </div>

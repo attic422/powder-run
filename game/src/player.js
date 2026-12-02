@@ -41,6 +41,8 @@ export class Player {
     this.airTime = 0; // seconds spent airborne from a ramp
     this.wasAirborne = false;
     this.steer = 0; // -1 .. 1 smoothed steering input
+    this.recovery = 0; // seconds of post-landing heaviness (steering
+    // answers slower while the rider settles back onto the snow)
     this.dead = false;
   }
 
@@ -48,20 +50,29 @@ export class Player {
     return groundY(0);
   }
 
-  // input: { left, right, jump } — booleans from keys / mouse / autopilot.
+  // input: { left, right, jump } — booleans from keys / mouse.
   // events: callback object { onCollect, onStar, onCrash, onNearMiss,
   //   onAirtime, onIce } called by main.js to update score/HUD/audio.
   update(dt, input, world, events) {
     if (this.dead) return;
 
     // --- steering: free-form, continuous, no lanes ---
+    // Responsive turn-in, smooth release: the sled answers a new
+    // direction quickly (rate 14) but eases back toward centre (rate 7)
+    // instead of snapping straight, so carving feels weighted rather
+    // than twitchy. Ice stays loose (3.2 in / 2.2 out). Top lateral
+    // speed is unchanged (17 m/s, 10 on ice) — only the response curve
+    // changed. Landing recovery briefly dulls the response further.
     const target = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const steerRate = this.slippery > 0 ? 2.2 : 9;
+    const engaging = target !== 0 && Math.abs(target) > Math.abs(this.steer);
+    let steerRate = this.slippery > 0 ? (engaging ? 3.2 : 2.2) : (engaging ? 14 : 7);
+    if (this.recovery > 0) steerRate *= 0.55;
     this.steer += (target - this.steer) * Math.min(1, steerRate * dt);
     const steerSpeed = this.slippery > 0 ? 10 : 17;
     this.x += this.steer * steerSpeed * dt;
     if (this.x > MAX_X) this.x = MAX_X;
     if (this.x < -MAX_X) this.x = -MAX_X;
+    if (this.recovery > 0) this.recovery -= dt;
 
     // --- jumping ---
     if (input.jump && this.grounded) {
@@ -86,6 +97,10 @@ export class Player {
           const bonus = Math.round(this.airTime * 10);
           if (events.onAirtime) events.onAirtime(bonus, this.airTime);
         }
+        // Landing has weight: a brief recovery window where steering
+        // answers slower, so a big jump feels settled, not instant.
+        // (render.js already squashes the rider + sprays powder here.)
+        if (this.wasAirborne) this.recovery = 0.28;
         this.wasAirborne = false;
         this.airTime = 0;
       }
@@ -95,7 +110,12 @@ export class Player {
     if (this.slippery > 0) this.slippery -= dt;
 
     // --- interactions with world entities ---
+    // Scoring-integrity fix (B5 §7): stop processing entities the moment
+    // a fatal crash sets this.dead — otherwise a pinecone / near-miss
+    // later in this same loop would add points after onGameOver had
+    // already snapshotted the final score.
     for (const e of world.entities) {
+      if (this.dead) break;
       if (e.z > 3.5 || e.z < -3.5) continue; // only things at the rider
       const dx = e.x - this.x;
       const adx = Math.abs(dx);
@@ -154,6 +174,11 @@ export class Player {
     if (events.onCrash) events.onCrash(reason, this.lives, entity);
     if (this.lives <= 0) {
       this.dead = true;
+      // CHECKPOINT 2 REWORK fix: a fatal crash left invuln at 2.0 s,
+      // but update() early-returns once dead, so invuln never decayed
+      // and the rider blinked forever on the game-over screen. Clear
+      // it here (render.js also guards the blink on !dead).
+      this.invuln = 0;
       if (events.onGameOver) events.onGameOver();
     }
   }
