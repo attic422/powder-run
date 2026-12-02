@@ -315,7 +315,7 @@ export class Game {
         this._toast('Near miss +' + pts, 900);
         this._updateHud();
       },
-      onIce: () => this._toast('Ice patch — slippery!', 1200),
+      onIce: () => { this.sfx.ice(); this._toast('Ice patch — slippery!', 1200); },
       onCrash: (reason, livesLeft, entity) => {
         this.sfx.crash();
         this.combo = 0;
