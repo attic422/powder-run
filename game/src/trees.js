@@ -1,7 +1,7 @@
 // trees.js — Powder Run pines: detailed snow-covered trees.
 //
 // Two jobs in one file, both about pines:
-//   * createPineGroup / createBareTreeGroup — a single detailed tree
+//   * createBareTreeGroup — a single detailed bare tree
 //     built as a Group for world entities (obstacles and decorations).
 //     Pines use the tiered-card build from models-trees.js (needle-
 //     textured cards + snow blankets); bare trees keep their own build.
@@ -21,12 +21,6 @@ import { buildPineVariant, buildTieredPine, needleMaterial } from './models-tree
 // the PineForest constructor, treeMat/shadowDisc from buildPineVariant
 // itself). The headless load test verifies the cycle resolves.
 
-export const PINE_GREENS = [0x2a7d46, 0x35984f, 0x1f7a3a, 0x3aa856];
-// Checkpoint 2 rework: brightened a step (was 0x1e6b34/0x2a7d3f/
-// 0x17612e/0x2f8f4a) — the old greens went near-black on the
-// camera-facing sides under the ahead-left sun. Foliage materials
-// below also carry a small same-hue emissive lift for the same reason;
-// see treeMat call sites in createPineGroup and PineForest.
 
 // Shared materials / geometries (cached, never rebuilt per tree).
 const MAT_CACHE = new Map();
@@ -41,7 +35,7 @@ export function treeMat(color, opts = {}) {
 }
 
 const GEO_CACHE = new Map();
-function geo(key, make) {
+export function geo(key, make) {
   let g = GEO_CACHE.get(key);
   if (!g) {
     g = make();
@@ -65,19 +59,6 @@ export function shadowDisc(parent, r, y = 0.05) {
   disc.userData.noShadow = true;
   parent.add(disc);
   return disc;
-}
-
-// One detailed pine: the same tiered-card build as the forest variants
-// (needle-textured cards + snow blankets on every tier), sized by `s`
-// and varied by `variant`/`seed`. Rebuilt 2026-12-02 — the old
-// stacked-cone tiers read as green blobs with almost no visible snow.
-export function createPineGroup(s, variant, seed = 1) {
-  const green = PINE_GREENS[(variant + 1) % PINE_GREENS.length];
-  return buildTieredPine({
-    name: 'Entity Pine', height: 5.2 * s, tiers: 5, perTier: 7,
-    rBase: 1.9 * s, rTop: 0.6 * s, snow: 0.85, blanket: 0.86,
-    lean: 0, trunkR: 0.26 * s, green, forked: false,
-  }, seed * 131 + variant * 57 + 5);
 }
 
 // Bare winter tree: dark trunk with bare branches and a dusting of snow.

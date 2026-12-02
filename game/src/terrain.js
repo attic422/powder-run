@@ -73,19 +73,6 @@ function fbm2(x, y, oct = 3) {
 // float/sink to show). Edges: bigger rolls plus lumpy snowbanks that
 // climb toward the cliffs. Longitudinal swells give the downhill its
 // valley-and-rise rhythm.
-//
-// BEIGE DIAGNOSIS (why the old snow read as sand, fixed here and in
-// render.js): the heightfield was never the main cause — the old
-// corridor rolls were small but present. The flat beige came from (1)
-// a near-white texture with 0.12-alpha mottling (no contrast), (2)
-// warm peach fog + warm peach sky gradient washing every distant
-// surface, (3) warm sun + warm hemisphere with NO tone mapping, so
-// white snow clipped straight to warm beige, and (4) a pale blue-grey
-// vertex tint too weak to survive all that warmth. This file fixes
-// (1) and (4) — real contrast in snow-texture.js, a deeper blue
-// hollow tint — and render.js fixes (2) and (3) with a cool sky/fog
-// and ACES tone mapping. The rolls below are also roughly doubled
-// ahead of the rider so the terrain itself undulates visibly.
 export function terrainHeight(x, z) {
   const base = groundY(z);
   const ax = Math.abs(x);

@@ -1,24 +1,8 @@
-// render.js — Powder Run visuals, Checkpoint 2 (gameplay integration).
-//
-// The Checkpoint 1 models are wired into the playable game here:
-//   * rider + wooden sled — buildRiderOnSled() from models-rider.js
-//   * rocks, snowmen, pinecones, star crystals, frozen lakes, ramps and
-//     logs — models-props.js
-//   * pines — buildPineVariant() from models-trees.js (cached + cloned,
-//     so the heavy swept-branch geometry is built once per variant)
-//   * bare trees — createBareTreeGroup() from trees.js
-//   * terrain, mountains, cliffs, forest — buildEnvironment() from
-//     environment.js (the environment builder's file)
-// The v1 primitives they replace are gone, including the two v1 bugs the
-// Checkpoint 1 team found: the snowman's face now sits on +z (toward the
-// camera) via buildSnowman, and the ramp now slopes the right way via
-// buildRamp. Penguins, foxes, rabbits, gaps and snow mounds keep the v1
-// builders — Checkpoint 1 did not replace them.
-//
-// New in this checkpoint: a close third-person chase camera like the
-// reference concept (rider large in frame, strong downhill perspective,
-// dynamic FOV with speed, subtle banking), sled tracks pressed into the
-// snow behind the sled, and pooled powder spray when carving or landing.
+// render.js — Powder Run visuals: the Renderer wires the models into
+// the playable game (rider + sled, props, pines, bare trees, terrain,
+// mountains, cliffs, forest) and drives the chase camera, sled tracks
+// and pooled powder spray. Close third-person camera (rider large in
+// frame, downhill perspective, dynamic FOV with speed, subtle banking).
 // The hot loop allocates nothing per frame: tracks and spray write into
 // preallocated buffers. All art is procedural Three.js geometry with
 // flat/vertex colours. No textures, no copied assets, no network.
@@ -32,31 +16,11 @@ import {
   buildFrozenLake, buildRamp, buildLog,
 } from './models-props.js';
 import { buildPineVariant } from './models-trees.js';
-import { createBareTreeGroup } from './trees.js';
+import { createBareTreeGroup, treeMat as mat, geo } from './trees.js';
 import { buildEnvironment } from './environment.js';
 import { buildSky } from './sky.js';
 
-// ---- shared material / geometry caches (perf: reuse, never rebuild) ----
-const MAT_CACHE = new Map();
-function mat(color, opts = {}) {
-  const key = color + '|' + JSON.stringify(opts);
-  let m = MAT_CACHE.get(key);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, flatShading: true, ...opts });
-    MAT_CACHE.set(key, m);
-  }
-  return m;
-}
-
-const GEO_CACHE = new Map();
-function geo(key, make) {
-  let g = GEO_CACHE.get(key);
-  if (!g) {
-    g = make();
-    GEO_CACHE.set(key, g);
-  }
-  return g;
-}
+// Materials/geometries are cached in trees.js (treeMat/geo, shared, never rebuilt).
 const coneGeo = (r, h, s = 7) => geo(`cone${r}|${h}|${s}`, () => new THREE.ConeGeometry(r, h, s));
 const cylGeo = (rt, rb, h, s = 6) => geo(`cyl${rt}|${rb}|${h}|${s}`, () => new THREE.CylinderGeometry(rt, rb, h, s));
 const sphGeo = (r, w = 12, h = 10) => geo(`sph${r}|${w}|${h}`, () => new THREE.SphereGeometry(r, w, h));
@@ -97,32 +61,20 @@ function softDotTexture() {
 }
 
 // Sled-track ribbon: twin ruts pressed into the snow, each with a
-// raised ridge of displaced powder along both edges — not two flat
-// white lines. Per sample, per runner: 4 verts (outer ridge edge,
-// rut outer edge, rut inner edge, inner ridge edge), so each runner
-// renders as 3 strips: pale ridge / shadowed blue rut / pale ridge.
-// The rut sits lower (+0.10 m) and reads deep steel blue (pressed,
-// shadowed snow); the ridges sit higher (+0.16 m) and read bright
-// white (fresh powder thrown up by the runners). Colours fade with
-// age from fresh-pressed blue toward plain snow.
+// raised ridge of displaced powder along both edges — 4 verts per
+// sample per runner (ridge/rut/rut/ridge), fading with age.
 const TRAIL_MAX = 40; // samples; one per 0.8 m => ~32 m of track
 const TRAIL_SPACING = 0.8;
-const TRACK_RUT_FRESH = new THREE.Color(0x2f6cb0); // fresh pressed rut, deep steel blue — must read against white snow even after ACES + warm sun (the old 0x6ea3d8 washed out to pale blue-white in stills)
+const TRACK_RUT_FRESH = new THREE.Color(0x2f6cb0); // fresh pressed rut, deep steel blue
 const TRACK_RUT_OLD = new THREE.Color(0xb9cfe8); // old rut, back toward snow — still visibly blue, not white
 const TRACK_RIDGE_FRESH = new THREE.Color(0xffffff); // fresh powder ridge
 const TRACK_RIDGE_OLD = new THREE.Color(0xf2f6fb); // settled ridge
 
-// Powder-spray pool: one Points cloud, fixed size, no allocation.
-// FINAL POLISH: 900 slots (was 700) — longer-lived particles at a
-// higher rate need the headroom.
+// Powder-spray pool: one Points cloud, fixed size (900 slots), no allocation.
 const SPRAY_MAX = 900;
 const SPRAY_FOG = new THREE.Color(0xc9d6ec); // spray fades toward the cool fog
 // Spray tint: powder starts as a cool blue-grey (0.80, 0.87, 0.97),
-// NOT pure white. Pure-white puffs are invisible against the white
-// snow in stills — the revision proved the spray exists in motion but
-// it does not read in a frozen frame. Shadowed powder at sunset IS
-// blue-violet (the hemisphere fill), so a cool tint still reads as
-// snow while separating from the sunlit white slope.
+// NOT pure white — pure-white puffs are invisible against white snow.
 
 export class Renderer {
   constructor(canvas) {
@@ -131,26 +83,16 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // Colour management (the beige-snow fix, part 1 of 2): the old build
-    // set no tone mapping and no output colour space, so the warm sun
-    // and warm hemisphere clipped white snow straight to warm beige.
-    // ACES filmic rolls warm highlights off toward white instead of
-    // clipping them to sand, and sRGB output keeps material colours in
-    // the space they were authored in. Exposure 1.15 keeps the snow
-    // bright without blowing the sunlit crests out.
+    // Colour management: ACES filmic tone mapping + sRGB output —
+    // warm highlights roll off toward white instead of clipping to
+    // sand. Exposure 1.05 keeps sunlit snow white, crests unblown.
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    // Exposure 1.05 (was 1.15): the sunset sky is bright near the sun,
-    // and the extra headroom keeps sunlit snow WHITE instead of
-    // clipping it to warm beige.
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
-    // Sunset sky: the procedural dome in sky.js (deep violet zenith,
-    // pink/orange horizon, FBM clouds, low warm sun) replaces the old
-    // flat canvas gradient. scene.background stays as a fallback colour
-    // in case the dome ever fails to render — it is never visible when
-    // the dome is up. Fog is a pale mauve-pink so distant peaks melt
-    // into sunset haze instead of cold blue; range unchanged (55–230 m).
+    // Sunset sky dome (sky.js); scene.background is a fallback colour
+    // in case the dome fails — never visible when the dome is up. Fog
+    // is pale mauve-pink so distant peaks melt into haze (55–230 m).
     this.scene.background = new THREE.Color(0x8a6fb0);
     this.scene.fog = new THREE.Fog(0xc2b2d4, 55, 230);
 
@@ -160,25 +102,8 @@ export class Renderer {
     // centre of the frame even at the slope edges — looser tracking
     // let the rider drift to the screen edge and half out of frame.
     //
-    // Camera presets, measured against the reference concept at
-    // 1920x1080 in live play (score >= 20, dist > 150 m; rider
-    // screen-height fraction = sled base to pompom top projected
-    // through the live camera; full corridor |x| <= 14 visible at
-    // 20/30/45 m ahead in every preset). Checkpoint 2 rework,
-    // prep/checkpoint2/cam-compare.mjs:
-    //   current — rejected Checkpoint 2 camera (dist 5.8, rider 23.1%)
-    //   close   — dist 3.6, height 2.0, FOV 56 (rider 41.4% — too big:
-    //             the rider's head crosses frame centre and blocks the
-    //             middle of the view)
-    //   mid     — dist 4.4, height 2.35, FOV 58 (rider 32.2% — inside
-    //             the 25–35% target, rider centre low in frame like
-    //             the reference; CHOSEN default)
-    //   wide    — dist 5.2, height 2.7, FOV 60 (rider 26.0% — in range
-    //             but barely better than current)
-    // The shipped default is `mid`. (The old `?cam=<name>` URL
-    // override was removed in the final polish: no debug/test hooks
-    // ship in the release build — the camera is the `mid` preset,
-    // always.)
+    // Presets measured vs the reference at 1920x1080 in live play;
+    // `mid` (dist 4.4, height 2.35, FOV 58, rider 32.2%) is the default.
     const CAM_PRESETS = {
       current: { dist: 5.8, height: 3.0, lookY: 1.1, fov: 60, fovMax: 74 },
       close: { dist: 3.6, height: 2.0, lookY: 1.15, fov: 56, fovMax: 68 },
@@ -192,32 +117,12 @@ export class Renderer {
     this.camera.position.set(0, this.camPreset.height, this.camPreset.dist);
     this.camFov = this.camPreset.fov;
 
-    // Lighting: LOW warm sunset sun + cool violet sky fill. The sun
-    // sits ahead-left at ~14° elevation, along the same azimuth as the
-    // sky dome's sun (sky.js SUN_DIR) and the terrain sun disc, so the
-    // light, the visible sun and the shadows all agree. Warm key
-    // (0xffab5e) from the front-left lights the -x faces and the tops;
-    // the cool fill from behind/above the chase camera lights the
-    // camera-facing (+z) sides; the violet hemisphere keeps shadowed
-    // snow BLUE-VIOLET (not black, not beige). Long shadows: the low
-    // sun throws them toward +x/+z, i.e. toward the camera, like the
-    // reference's long soft shadows across the snow.
-    //
-    // LIGHT DIRECTIONS (for the vegetation work — these are the values
-    // the other builders should light against):
-    //   sun  (-16, 20, -55), warm 0xffab5e, intensity 3.0 — low in the
-    //     west (-x), ahead of the rider, ~19° elevation.
-    //   fill (10, 16, 24), cool 0xd8e4ff, intensity 1.3 — behind and
-    //     above the chase camera. This is what lights the camera-facing
-    //     sides of the pines, rider and props; 1.3 because the lower sun
-    //     lights the tops less than the old 30° sun did.
-    //   hemi sky 0x8fa8e0 / ground 0x5f7398, intensity 0.75 — BLUE sky
-    //     bounce (the first sunset version used a violet 0x9a86d8, which
-    //     turned shadowed snow lilac instead of the reference's blue)
-    //     so shadowed snow reads BLUE and shadow sides stay readable.
-    // Shadow map 2048, frustum tightened to ±24 m around the rider
-    // (was 1024 / ±30 m), bias -0.0004 + normalBias 0.03: crisp
-    // contact shadows under rider/sled/trees without acne on the snow.
+    // Lighting: LOW warm sunset sun ahead-left (~14° elevation) at
+    // (-16, 20, -55), 0xffab5e, 3.0 — along the sky dome's SUN_DIR, so
+    // light, visible sun and shadows agree. Cool fill from behind the
+    // camera (10, 16, 24), 0xd8e4ff, 1.3, lights the camera-facing
+    // sides; violet-blue hemisphere (0x8fa8e0/0x5f7398, 0.75) keeps
+    // shadowed snow BLUE-VIOLET. Shadow map 2048, frustum ±24 m.
     const hemi = new THREE.HemisphereLight(0x8fa8e0, 0x5f7398, 0.75);
     this.scene.add(hemi);
     this.hemi = hemi;
@@ -244,11 +149,8 @@ export class Renderer {
     // buildEnvironment may return helpers (e.g. a scrolling PineForest);
     // the renderer drives any returned forest with the world speed.
     this.environment = buildEnvironment(this.scene);
-    // Sunset sky dome (sky.js), applied AFTER buildEnvironment: the
-    // dome is a shader sphere, so nothing can overwrite it the way the
-    // old canvas gradient could be overwritten. The environment's
-    // sun-glow plane and the terrain sun disc share the dome's sun
-    // direction (SUN_DIR), so all three agree.
+    // Sunset sky dome (sky.js), applied AFTER buildEnvironment so
+    // nothing can overwrite it; sun-glow/sun-disc share its SUN_DIR.
     this.skyDome = buildSky(this.scene);
     this._buildRider();
     this._buildSnowfall();
@@ -270,13 +172,9 @@ export class Renderer {
     this.camera.updateProjectionMatrix();
   }
 
-  // (Sky is the shader dome in sky.js now — see buildSky() above.
-  // The old _applyCoolSky canvas gradient is deleted: a flat 2-stop
-  // gradient was the single biggest gap vs the reference, and the dome
-  // replaces it entirely.)
 
   _buildRider() {
-    // Checkpoint 1 rider seated on the Checkpoint 1 wooden sled.
+    // Rider seated on the wooden sled.
     const g = buildRiderOnSled();
     // Warm light on the rider so the sled and parka pop against the snow.
     const warm = new THREE.PointLight(0xffd9a0, 6, 12, 2);
@@ -289,8 +187,7 @@ export class Renderer {
   }
 
   _buildSnowfall() {
-    // Two flake layers — fine flakes and bigger soft flakes — denser than
-    // before and with varied fall speeds.
+    // Two flake layers — fine flakes and bigger soft flakes — with varied fall speeds.
     this.snowLayers = [];
     const layers = [
       { count: 1100, size: 0.14, opacity: 0.8 },
@@ -387,16 +284,8 @@ export class Renderer {
       this.sprayPos[i * 3 + 1] = y + Math.random() * 0.2;
       this.sprayPos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.5;
       this.sprayVel[i * 3] = (Math.random() - 0.5) * 2.4 * spread + out;
-      // Kicked UP, not along the ground: spray that hugs the snow is
-      // below the chase camera's bottom edge within a metre of the
-      // sled, so it reads as nothing. Arcing up keeps it in frame.
-      // FINAL POLISH: stronger up-bias (2.4-5.4 m/s, was 1.6-4.0) and
-      // longer life (1.3-2.3 s, was 0.7-1.3). Geometry: at 32 m/s a
-      // ground-hugging particle crosses the visible ~1 m strip in
-      // ~0.1 s, but a particle rising at ~3 m/s is ~1 m up after
-      // 0.3 s — and at that height it stays inside the frustum until
-      // it is ~3 m past the sled, i.e. visible ~3x longer. The camera
-      // preset is untouched; the cloud rises into frame instead.
+      // Kicked UP, not along the ground: ground-hugging spray falls
+      // below the chase camera's bottom edge within a metre, so it reads as nothing.
       this.sprayVel[i * 3 + 1] = (2.4 + Math.random() * 3.0) * up;
       this.sprayVel[i * 3 + 2] = (2.0 + Math.random() * 2.5) * spread;
       const life = 1.3 + Math.random() * 1.0;
@@ -736,9 +625,7 @@ export class Renderer {
     this.rider.rotation.y = -player.steer * 0.15;
     this.rider.rotation.x = (player.grounded ? 0 : -0.18) + land * 0.14;
     this.rider.scale.set(1 + 0.03 * land, 1 - 0.05 * land, 1 + 0.02 * land);
-    // Blink while invulnerable after a crash. CHECKPOINT 2 REWORK fix:
-    // never blink when dead — after a fatal crash invuln is cleared in
-    // player.js, but this guard is the belt to those braces.
+    // Blink while invulnerable after a crash (never when dead).
     this.rider.visible = !(player.invuln > 0 && !player.dead && Math.floor(t * 10) % 2 === 0);
 
     // ---- sled tracks + carving spray (playing only) ----
@@ -755,27 +642,13 @@ export class Renderer {
         if (xs.length > TRAIL_MAX) { xs.pop(); zs.pop(); }
       }
       this._writeTrail();
-      // Powder off the runners. CHECKPOINT 2 REWORK fix: the old code
-      // sprayed ONLY while carving hard (|steer| > 0.5), so a straight
-      // run showed no powder at all. Now there is a baseline emission
-      // proportional to speed even steering straight — 8 particles/s at
-      // the 10 m/s start, ~15/s at full speed (32 m/s) — split across
-      // both runners, biased outward by the steering direction. Carving
-      // hard still adds its extra burst on top.
+      // Powder off the runners: baseline emission proportional to speed
+      // even steering straight, so a straight run shows a powder wake; carving adds a burst.
       if (player.grounded) {
         const speedFrac = Math.min(1, Math.max(0, (world.speed - 10) / 22));
-        // Baseline emission, so a straight run shows a visible powder
-        // wake in STILLS, not only while carving: ~55/s at the 10 m/s
-        // start, ~100/s at full speed (was 40/80). With the longer
-        // life above, ~130-200 particles are alive behind the sled
-        // instead of ~100 — and they rise into frame instead of
-        // hugging the snow below the camera's bottom edge. Carving
-        // adds its burst on top.
-        // (Measured: the visible spray window behind the sled is only
-        // the ~2 m strip before the camera's bottom edge, and powder
-        // crosses it in ~0.1 s, so the rate has to be high for the
-        // zone to stay populated — a low rate reads as no spray even
-        // with hundreds of particles alive behind the camera.)
+        // Baseline emission (~55/s at 10 m/s, ~100/s at full speed) so
+        // the ~2 m visible strip behind the sled stays populated;
+        // carving adds its burst on top.
         this.sprayEmitAcc += dt * (55 + 45 * speedFrac);
         const carve = Math.abs(player.steer);
         if (carve > 0.5) this.sprayEmitAcc += dt * (carve - 0.5) * 300;
@@ -830,11 +703,7 @@ export class Renderer {
   }
 
   // Rewrite the track ribbon from the current samples (preallocated
-  // buffers only). Samples are newest-first; colour fades with age.
-  // Each sample follows the sled's ACTUAL recorded x (trailXs), so the
-  // ruts curve with every steer — and every vertex samples
-  // terrainHeight at its own x, so the ruts climb and dip with the
-  // snow instead of floating above it on a flat plane.
+  // buffers only); ruts follow the sled's recorded x and the snow surface.
   _writeTrail() {
     const xs = this.trailXs;
     const zs = this.trailZs;
@@ -847,17 +716,8 @@ export class Renderer {
       const age = n > 1 ? i / (n - 1) : 0;
       this._trailRut.copy(TRACK_RUT_FRESH).lerp(TRACK_RUT_OLD, age);
       this._trailRidge.copy(TRACK_RIDGE_FRESH).lerp(TRACK_RIDGE_OLD, age);
-      // Per runner: [ridge-outer, rut-outer, rut-inner, ridge-inner].
-      // Runner centres ±0.42 m, rut half-width 0.22 m (0.44 m grooves —
-      // the old 0.16 m ruts were sub-pixel slivers at chase distance
-      // and the pale rut colour washed out entirely), ridges out to
-      // ±0.42 m from the runner centre. The two inner ridges meet at
-      // the centre line, so the pair reads as twin grooves in one
-      // groomed band, like the reference. Ridges ride +0.16 m above
-      // the snow (displaced powder berms — the snow-displacement
-      // read), the rut +0.10 m (pressed, shadowed): the old +0.03 m
-      // lift left the ribbon z-fighting/buried where the analytic
-      // terrainHeight dips below the mesh-interpolated surface.
+      // Per runner: [ridge-outer, rut-outer, rut-inner, ridge-inner];
+      // centres ±0.42 m, ridges +0.16 m, ruts +0.10 m above the snow.
       for (let r = 0; r < 2; r++) {
         const cx = x + (r === 0 ? -0.42 : 0.42);
         const offs = [-0.42, -0.22, 0.22, 0.42];
@@ -892,22 +752,15 @@ export class Renderer {
         pos[i * 3 + 1] = -50;
         continue;
       }
-      vel[i * 3 + 1] -= 2.2 * dt; // floatier (was 3.5): the cloud
-      // hangs up in frame instead of dropping back to the snow at once
+      vel[i * 3 + 1] -= 2.2 * dt; // floatier than 3.5: the cloud hangs up in frame.
       pos[i * 3] += vel[i * 3] * dt;
       pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
       pos[i * 3 + 2] += vel[i * 3 + 2] * dt + dz;
-      // Rest ON the snow, not under it: the old absolute floor (y =
-      // 0.02) let particles sink below the terrain undulations around
-      // the rider (terrainHeight swings ±0.3 m there), so the spray
-      // was emitted in large numbers yet invisible in stills — buried.
-      // The floor follows the analytic snow surface at the particle.
+      // Rest ON the snow, not under it: the floor follows the analytic
+      // snow surface at the particle (terrainHeight swings ±0.3 m here).
       const floorY = terrainHeight(pos[i * 3], pos[i * 3 + 2]) + 0.03;
       if (pos[i * 3 + 1] < floorY) { pos[i * 3 + 1] = floorY; vel[i * 3 + 1] = 0; }
       const f = 1 - this.sprayLife[i] / this.sprayMaxLife[i];
-      // Cool powder tint (see SPRAY_FOG note): fresh powder starts
-      // blue-grey and fades toward fog, so the cloud separates from
-      // the white snow in stills instead of vanishing into it.
       this._sprayCol.setRGB(0.8, 0.87, 0.97).lerp(SPRAY_FOG, f);
       col[i * 3] = this._sprayCol.r;
       col[i * 3 + 1] = this._sprayCol.g;

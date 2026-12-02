@@ -512,14 +512,8 @@ export function buildRamp(s = 1) {
   const snow = propMat(0xffffff, { roughness: 0.95, flatShading: false });
   const lipMat = propMat(0xffb703, { roughness: 0.5 });
 
-  // Deck: one solid angled base, with four plank strips laid on top
-  // of it (so the deck reads as one ramp, not floating boards), snow
-  // dusting on the deck, and a bright lip at the take-off edge.
-  // Deck angle +0.30 rad (~17°): rotation.x = +0.3 raises the -z
-  // (take-off) end and lowers the +z (approach) end — a ramp the
-  // sled rides UP and launches off. (Sign matters: -0.3 slopes it
-  // the wrong way, high toward the rider, as a side-profile shot
-  // proved.) Deck centre y 0.72 so the low end just touches the snow.
+  // Deck angle +0.30 rad (~17 deg): rotation.x = +0.3 raises the -z
+  // take-off end; -0.3 would slope it the wrong way (high toward rider).
   const deck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 4.2), wood);
   deck.position.set(0, 0.72, 0);
   deck.rotation.x = 0.3;
@@ -537,16 +531,11 @@ export function buildRamp(s = 1) {
   snowTop.position.set(0, 0.86, 0.15);
   snowTop.rotation.x = 0.3;
   g.add(snowTop);
-  // Bright lip at the take-off edge: its bottom sits on the deck top
-  // at the high end (deck top at z=-2 is y≈1.39), so it reads as the
-  // ramp's edge, not a floating bar.
   const lip = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 0.4), lipMat);
   lip.position.set(0, 1.47, -1.95);
   lip.rotation.x = 0.3;
   g.add(lip);
-  // White chevron arrows ON TOP of the snow (centres just above the
-  // snow surface, following the deck's slope) pointing up toward
-  // take-off. Snow top at z is 0.88 + (0.15 - z) * tan(0.30).
+  // White chevron arrows on the snow, pointing to take-off; snow top at z is 0.88 + (0.15 - z) * tan(0.30).
   const chevronMat = propMat(0xffffff, { roughness: 0.6, flatShading: false });
   for (const cz of [0.6, -0.5]) {
     const cy = 0.89 + (0.15 - cz) * 0.309; // snow surface height at cz

@@ -48,20 +48,9 @@ import {
   buildCliffs,
   buildSparkles,
 } from './terrain.js';
-import { PineForest } from './trees.js';
+import { PineForest, treeMat as mat } from './trees.js';
 
-// ---- shared material / geometry cache (reuse, never rebuild) -----------
-const MAT_CACHE = new Map();
-function mat(color, opts = {}) {
-  const key = color + '|' + JSON.stringify(opts);
-  let m = MAT_CACHE.get(key);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, flatShading: true, ...opts });
-    MAT_CACHE.set(key, m);
-  }
-  return m;
-}
-
+// ---- shared geometry cache (reuse, never rebuild) -----------------------
 const GEO_CACHE = new Map();
 function geo(key, make) {
   let g = GEO_CACHE.get(key);
